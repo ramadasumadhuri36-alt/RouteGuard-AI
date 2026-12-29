@@ -1,9 +1,11 @@
 from functools import lru_cache
+import os
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
+IS_VERCEL = os.environ.get("VERCEL") == "1" or bool(os.environ.get("VERCEL_ENV"))
 
 
 class Settings(BaseSettings):
@@ -18,7 +20,7 @@ class Settings(BaseSettings):
     app_name: str = "RouteGuard AI API"
     app_version: str = "0.1.0"
     database_path: str = "data/routeguard.db"
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,https://route-guard-ai.vercel.app"
     osrm_base_url: str = "https://router.project-osrm.org"
     nominatim_base_url: str = "https://nominatim.openstreetmap.org"
     photon_base_url: str = "https://photon.komoot.io"
@@ -32,12 +34,19 @@ class Settings(BaseSettings):
     def resolved_db_path(self) -> Path:
         path = Path(self.database_path)
         if not path.is_absolute():
+            # Vercel's deployment filesystem is read-only; only /tmp is writable.
+            if IS_VERCEL:
+                return Path("/tmp") / path.name
             path = BACKEND_ROOT / path
         return path
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        ]
 
 
 @lru_cache

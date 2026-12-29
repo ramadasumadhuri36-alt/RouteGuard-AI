@@ -1,4 +1,8 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
+const DEFAULT_PROD_API_BASE = 'https://routeguard-backend-ivory.vercel.app';
+
+const rawApiBase =
+  import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.PROD ? DEFAULT_PROD_API_BASE : '');
+const API_BASE = rawApiBase.trim().replace(/\/+$/, '');
 
 export class ApiError extends Error {
   constructor(message, status = 0, detail = null) {
@@ -72,7 +76,9 @@ async function request(path, options = {}, timeoutMs = 15000) {
       throw new ApiError('Request timed out. Verify the FastAPI backend is running.', 504);
     }
     throw new ApiError(
-      'Cannot reach the RouteGuard AI backend API. Start FastAPI on port 8000 and retry.',
+      API_BASE
+        ? `Cannot reach the RouteGuard AI backend API at ${API_BASE}. Check the deployed service and CORS settings, then retry.`
+        : 'Cannot reach the RouteGuard AI backend API. Start FastAPI on port 8000 and retry.',
       0,
     );
   } finally {

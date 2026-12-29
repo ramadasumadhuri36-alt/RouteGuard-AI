@@ -1,9 +1,11 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import sqlite3
-from typing import Iterator
+from typing import Iterator, Optional
 
-from app.config import get_settings
+from app.config import IS_VERCEL, get_settings
+
+_initialized_db_path: Optional[str] = None
 
 
 SCHEMA_SQL = """
@@ -199,12 +201,18 @@ def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
-    conn.execute("PRAGMA journal_mode = WAL;")
+    if not IS_VERCEL:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL;")
+        except sqlite3.OperationalError:
+            pass
     return conn
 
 
 @contextmanager
 def db_session() -> Iterator[sqlite3.Connection]:
+    # Ensure schema/seed are initialized even on serverless platforms where ASGI lifespan may not run.
+    ensure_db_initialized()
     conn = get_connection()
     try:
         yield conn
@@ -214,6 +222,13 @@ def db_session() -> Iterator[sqlite3.Connection]:
         raise
     finally:
         conn.close()
+
+
+def ensure_db_initialized() -> None:
+    global _initialized_db_path
+    db_path = str(get_settings().resolved_db_path)
+    if _initialized_db_path != db_path:
+        init_db()
 
 
 def _ensure_duplicate_columns(conn: sqlite3.Connection) -> None:
@@ -232,8 +247,11 @@ def _ensure_duplicate_columns(conn: sqlite3.Connection) -> None:
 
 def init_db() -> None:
     """Create database tables, apply safe migrations, and optionally seed labeled demo reports."""
+    global _initialized_db_path
     settings = get_settings()
-    with db_session() as conn:
+    db_path = str(settings.resolved_db_path)
+    conn = get_connection()
+    try:
         conn.executescript(SCHEMA_SQL)
         _ensure_duplicate_columns(conn)
         if settings.seed_simulated_data:
@@ -249,3 +267,10 @@ def init_db() -> None:
                     """,
                     _seed_demo_reports(),
                 )
+        conn.commit()
+        _initialized_db_path = db_path
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
